@@ -2,7 +2,7 @@
 
 All notable changes to the Chat Trimmer & Summarizer module will be documented in this file.
 
-## [Unreleased]
+## [2.3.3] - 2026-12-02
 
 ### Fixed
 
