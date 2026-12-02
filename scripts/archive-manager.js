@@ -1,5 +1,6 @@
 import { computeActorStats, mergeActorStats } from "./utils/actor-stats.js";
 import { collectNpcs } from "./algorithms/dialogue-threads.js";
+import { setCurrentSession } from "./sessions.js";
 
 /**
  * Archive manager for creating and managing chat archives
@@ -1216,6 +1217,9 @@ export class ArchiveManager {
     }
     await game.settings.set("chat-trimmer", "archiveIndex", index);
     this.invalidateIndexCache();
+    // Renumbering the session in progress moves the live counter with it.
+    if (game.settings.get("chat-trimmer", "currentSessionName") === sessionName)
+      await setCurrentSession(number);
     return name;
   }
 

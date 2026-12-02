@@ -6,7 +6,11 @@ import { ArchiveManager } from "./archive-manager.js";
 import { ChatTrimmer } from "./trimmer.js";
 import { ArchiveViewerV2 } from "./ui/archive-viewer-v2.js";
 import { SettingsPanel } from "./ui/settings-panel.js";
-import { setCurrentSession, startNextSession } from "./sessions.js";
+import {
+  getNextSessionNumber,
+  setCurrentSession,
+  startNextSession,
+} from "./sessions.js";
 import { installChatCleanup } from "./utils/chat-cleanup.js";
 import {
   buildCombatStamp,
@@ -456,7 +460,7 @@ async function onNewSession(event) {
     "chat-trimmer",
     "currentSessionName",
   );
-  let currentNumber = game.settings.get("chat-trimmer", "currentSessionNumber");
+  const nextNumber = await getNextSessionNumber(archiveManager);
 
   // AppV2 Dialog
   new foundry.applications.api.DialogV2({
@@ -466,7 +470,7 @@ async function onNewSession(event) {
     content: `
       <form>
         <p>Current session: <strong>${currentSession}</strong></p>
-        <p>Next session will be: <strong>Session ${currentNumber + 1}</strong></p>
+        <p>Next session will be: <strong>Session ${nextNumber}</strong></p>
         <p>${game.i18n.localize("CHATTRIMMER.Prompts.NewSessionContent")}</p>
       </form>
     `,
@@ -477,8 +481,8 @@ async function onNewSession(event) {
         icon: "fa-solid fa-check",
         default: true,
         callback: async () => {
-          // Increment session
-          const newNumber = currentNumber + 1;
+          // Re-read: sessions may have changed while the dialog was open.
+          const newNumber = await getNextSessionNumber(archiveManager);
           const newName = `Session ${newNumber}`;
 
           try {
@@ -860,7 +864,7 @@ Hooks.on("renderSettings", (app, html, data) => {
 async function incrementSessionName() {
   await startNextSession(
     chatTrimmer,
-    game.settings.get("chat-trimmer", "currentSessionNumber") + 1,
+    await getNextSessionNumber(archiveManager),
   );
 }
 

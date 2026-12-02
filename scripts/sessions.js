@@ -47,3 +47,19 @@ export async function startNextSession(trimmer, number) {
     starting = false;
   }
 }
+
+/**
+ * Next session number: one past the current setting or the highest archived
+ * session, whichever is larger, so a new session never lands in an existing
+ * archive (e.g. after an archived session was renumbered).
+ * @param {{getAllArchives: () => Promise<any[]>}|null} archiveManager
+ */
+export async function getNextSessionNumber(archiveManager) {
+  const current =
+    Number(game.settings.get("chat-trimmer", "currentSessionNumber")) || 0;
+  const archives = (await archiveManager?.getAllArchives?.()) ?? [];
+  const archived = archives
+    .map((a) => Number(a.getFlag?.("chat-trimmer", "sessionNumber")))
+    .filter(Number.isFinite);
+  return Math.max(current, ...archived) + 1;
+}

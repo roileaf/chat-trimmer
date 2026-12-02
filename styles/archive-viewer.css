@@ -172,9 +172,14 @@
   overflow: hidden;
 }
 
-/* Controls styling */
+/* Controls styling: one wrapping row so the entry list keeps its space */
 .archive-controls {
-  padding: 1.25rem 1.5rem;
+  flex-shrink: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  padding: 0.6rem 1rem;
   background: linear-gradient(
     180deg,
     rgba(0, 0, 0, 0.2) 0%,
@@ -225,19 +230,26 @@
 
 .filter-group,
 .search-group {
-  margin-bottom: 12px;
+  margin: 0;
+  min-width: 0;
 }
 
-.filter-group:last-child,
-.search-group:last-child {
-  margin-bottom: 0;
+.filter-group {
+  flex: 1 1 150px;
+}
+
+.search-group {
+  flex: 2 1 260px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 .filter-group label {
   display: block;
-  margin-bottom: 0.5rem;
+  margin-bottom: 0.25rem;
   color: var(--color-text-light-primary);
-  font-size: 0.85rem;
+  font-size: 0.75rem;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.5px;
@@ -245,15 +257,15 @@
 
 .category-filter {
   width: 100%;
-  padding: 10px 14px;
+  padding: 4px 10px;
   background: rgba(0, 0, 0, 0.3);
   border: 2px solid rgba(94, 93, 82, 0.3);
   border-radius: 6px;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
-  line-height: 1.6;
+  line-height: 1.4;
   height: auto;
-  min-height: 40px;
+  min-height: 32px;
   color: var(--color-text-light-primary);
   cursor: pointer;
   transition: all 0.2s ease;
@@ -285,15 +297,17 @@
 }
 
 .archive-search {
+  flex: 1 1 auto;
+  min-width: 0;
   width: 100%;
-  padding: 12px 14px;
+  padding: 6px 12px;
   background: rgba(0, 0, 0, 0.3);
   border: 2px solid rgba(94, 93, 82, 0.3);
   border-radius: 6px;
   font-size: 13px;
   font-weight: 500;
-  line-height: 1.5;
-  min-height: 40px;
+  line-height: 1.4;
+  min-height: 32px;
   color: var(--color-text-light-primary);
   transition: all 0.2s ease;
   box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.2);
@@ -334,9 +348,10 @@
   font-weight: 600;
 }
 
-/* Entries container */
+/* Entries container: always keeps room for a few rows and its scrollbar */
 .archive-entries {
-  flex: 1;
+  flex: 1 1 0;
+  min-height: 160px;
   overflow-y: auto;
   padding: 15px 20px;
   background: var(--color-cool-1);
@@ -1306,9 +1321,14 @@
   margin-right: 0.25rem;
 }
 
-/* Session Summary Styles */
+/* Session Summary Styles: capped so the entry list is never squeezed out */
 .session-summary {
-  margin: 1rem;
+  flex: 0 1 auto;
+  min-height: 0;
+  max-height: 40%;
+  display: flex;
+  flex-direction: column;
+  margin: 0.75rem 1rem;
   padding: 0;
   background: linear-gradient(
     135deg,
@@ -1324,6 +1344,7 @@
 }
 
 .summary-header {
+  flex-shrink: 0;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -1367,6 +1388,8 @@
 }
 
 .summary-content {
+  flex: 1 1 auto;
+  min-height: 0;
   max-height: 500px;
   overflow-y: auto;
   overflow-x: hidden;
@@ -1491,7 +1514,7 @@
 .summary-section.key-events {
   grid-column: 1 / -1;
   background: rgba(0, 0, 0, 0.25);
-  max-height: 400px; /* Increased to show more key events */
+  max-height: 240px;
   overflow-y: auto;
   border: 1px solid rgba(94, 93, 82, 0.3);
   padding-bottom: 1rem; /* Ensure bottom content isn't cut off */

@@ -1,4 +1,8 @@
-import { setCurrentSession, startNextSession } from "../scripts/sessions.js";
+import {
+  getNextSessionNumber,
+  setCurrentSession,
+  startNextSession,
+} from "../scripts/sessions.js";
 import { ArchiveManager } from "../scripts/archive-manager.js";
 
 describe("session management", () => {
@@ -166,5 +170,64 @@ describe("session management", () => {
     const privateJournal = { visible: false, getFlag: () => true };
     game.journal = [publicJournal, privateJournal];
     expect(await manager.getAllArchives()).toEqual([publicJournal]);
+  });
+});
+
+describe("next session number", () => {
+  let values;
+  beforeEach(() => {
+    game.user.isGM = true;
+    values = { currentSessionNumber: 1, currentSessionName: "Session 1" };
+    game.settings.get.mockImplementation((scope, key) => values[key]);
+    game.settings.set
+      .mockReset()
+      .mockImplementation(async (scope, key, value) => {
+        values[key] = value;
+      });
+  });
+
+  const archive = (number) => ({
+    getFlag: (scope, key) =>
+      ({ sessionNumber: number, sessionName: `Session ${number}` })[key],
+  });
+
+  test("never reuses a number already archived", async () => {
+    const manager = { getAllArchives: async () => [archive(1), archive(7)] };
+    expect(await getNextSessionNumber(manager)).toBe(8);
+  });
+
+  test("follows the current setting when it is ahead of archives", async () => {
+    values.currentSessionNumber = 12;
+    const manager = { getAllArchives: async () => [archive(3)] };
+    expect(await getNextSessionNumber(manager)).toBe(13);
+  });
+
+  test("works without archives", async () => {
+    values.currentSessionNumber = 4;
+    expect(await getNextSessionNumber({ getAllArchives: async () => [] })).toBe(
+      5,
+    );
+    expect(await getNextSessionNumber(null)).toBe(5);
+  });
+
+  test("renumbering the current session moves the current number too", async () => {
+    const manager = new ArchiveManager();
+    const segment = { ...archive(1), name: "Archive", update: jest.fn() };
+    manager.getAllArchives = jest.fn(async () => [segment]);
+    values.archiveIndex = [];
+    await manager.renumberSession("Session 1", 46);
+    expect(values.currentSessionNumber).toBe(46);
+    expect(values.currentSessionName).toBe("Session 46");
+  });
+
+  test("renumbering an older session leaves the current number", async () => {
+    values.currentSessionNumber = 5;
+    values.currentSessionName = "Session 5";
+    const manager = new ArchiveManager();
+    const segment = { ...archive(2), name: "Archive", update: jest.fn() };
+    manager.getAllArchives = jest.fn(async () => [segment]);
+    values.archiveIndex = [];
+    await manager.renumberSession("Session 2", 40);
+    expect(values.currentSessionNumber).toBe(5);
   });
 });

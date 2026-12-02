@@ -2,6 +2,13 @@
 
 All notable changes to the Chat Trimmer & Summarizer module will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+
+- Starting a new session no longer shows (or uses) the wrong session number. The next number now skips past every archived session, and renumbering the current session in the archive viewer also updates the live session counter, so a new session can no longer land in an existing archive.
+- The archive viewer's entry list is no longer squeezed off-screen. The filter, NPC and search controls now share one compact row, and the session summary is capped to part of the window with its own scrollbar, so the entry list and its scrollbar stay reachable without enlarging the window.
+
 ## [2.3.2] - 2026-11-22
 
 ### Changed
