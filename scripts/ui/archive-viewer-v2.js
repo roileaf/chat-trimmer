@@ -25,6 +25,25 @@ export class ArchiveViewerV2 extends foundry.applications.api.HandlebarsApplicat
     this._scrollPosition = null; // Track scroll position for preservation
     this.currentPage = 1; // Current page for pagination
     this.PAGE_SIZE = 100; // Entries per page
+    this._entryCache = new Map();
+  }
+
+  /**
+   * Archive entries, reused across renders: every filter, page or expand click re-renders, and an
+   * external archive is a server fetch per file. The key changes whenever a trim appends.
+   */
+  async _archiveEntries(archive) {
+    const key = [
+      archive.getFlag("chat-trimmer", "compressedEntryCount"),
+      archive.getFlag("chat-trimmer", "originalMessageCount"),
+      (archive.getFlag("chat-trimmer", "parts") || []).length,
+      archive.pages?.size ?? 0,
+    ].join("|");
+    const cached = this._entryCache.get(archive.id);
+    if (cached?.key === key) return cached.entries;
+    const entries = await this.archiveManager.getArchiveEntries(archive);
+    if (entries.length > 0) this._entryCache.set(archive.id, { key, entries });
+    return entries;
   }
 
   static DEFAULT_OPTIONS = {
@@ -285,8 +304,7 @@ export class ArchiveViewerV2 extends foundry.applications.api.HandlebarsApplicat
       );
 
       for (const archive of targetArchives) {
-        const archiveEntries =
-          await this.archiveManager.getArchiveEntries(archive);
+        const archiveEntries = await this._archiveEntries(archive);
         // We map entries similarly, maybe adding sessionNumber from archive if needed
         const sNum = archive.getFlag("chat-trimmer", "sessionNumber");
 
@@ -365,8 +383,8 @@ export class ArchiveViewerV2 extends foundry.applications.api.HandlebarsApplicat
       );
     }
 
-    // Add expanded state and prepare roll buttons HTML
-    entries = entries.map((e) => {
+    // Expanded state and roll buttons HTML, built only for the page being shown
+    const decorateEntry = (e) => {
       let rollButtonsHtml = "";
 
       if (e.rollData) {
@@ -463,7 +481,7 @@ export class ArchiveViewerV2 extends foundry.applications.api.HandlebarsApplicat
             e.content || e.originalMessage?.content || "",
           ).trim().length > 0,
       };
-    });
+    };
 
     // Store total filtered entries count before pagination
     const totalFilteredEntries = entries.length;
@@ -479,7 +497,7 @@ export class ArchiveViewerV2 extends foundry.applications.api.HandlebarsApplicat
 
     const startIdx = (this.currentPage - 1) * this.PAGE_SIZE;
     const endIdx = startIdx + this.PAGE_SIZE;
-    const paginatedEntries = entries.slice(startIdx, endIdx);
+    const paginatedEntries = entries.slice(startIdx, endIdx).map(decorateEntry);
 
     console.log(
       `Archive Viewer | Pagination: Page ${this.currentPage}/${totalPages}, showing ${paginatedEntries.length} of ${totalFilteredEntries} entries`,

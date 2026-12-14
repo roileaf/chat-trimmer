@@ -257,24 +257,27 @@ export class ArchiveManager {
    * @returns {Object} Updated archive
    */
   async appendToArchive(archive, data) {
-    const storageType = archive.getFlag("chat-trimmer", "storageType");
+    const metadata = await this._appendedMetadata(archive, data);
+    if (archive.getFlag("chat-trimmer", "storageType") === "external") {
+      return this._appendExternalPart(archive, data, metadata);
+    }
+    return this._appendJournalPage(archive, data, metadata);
+  }
 
-    // Get existing entries
-    const existingEntries = await this.getArchiveEntries(archive, {
-      strict: true,
-    });
-
-    // Merge new entries with existing (maintain chronological order)
-    const allEntries = [...existingEntries, ...data.entries];
-    allEntries.sort((a, b) => a.timestamp - b.timestamp);
-
-    // Update statistics
+  /**
+   * Running totals after an append. Built from the stored totals, never from the stored entries:
+   * appending must not read or rewrite what earlier trims already saved.
+   */
+  async _appendedMetadata(archive, data) {
     const existingOriginalCount =
       archive.getFlag("chat-trimmer", "originalMessageCount") || 0;
     const existingStats = archive.getFlag("chat-trimmer", "statistics") || {};
+    const existingCompressedCount =
+      archive.getFlag("chat-trimmer", "compressedEntryCount") ??
+      (await this.getArchiveEntries(archive, { strict: true })).length;
 
     const newOriginalCount = existingOriginalCount + data.originalMessageCount;
-    const newCompressedCount = allEntries.length;
+    const newCompressedCount = existingCompressedCount + data.entries.length;
     const newCompressionRatio = Math.round(
       ((newOriginalCount - newCompressedCount) / newOriginalCount) * 100,
     );
@@ -307,29 +310,7 @@ export class ArchiveManager {
       ),
     };
 
-    // Merge search index
-    const existingSearchIndex =
-      archive.getFlag("chat-trimmer", "searchIndex") || {};
-    const newSearchIndex = {
-      keywords: [
-        ...(existingSearchIndex.keywords || []),
-        ...(data.searchIndex?.keywords || []),
-      ],
-      actors: [
-        ...new Set([
-          ...(existingSearchIndex.actors || []),
-          ...(data.searchIndex?.actors || []),
-        ]),
-      ],
-      scenes: [
-        ...new Set([
-          ...(existingSearchIndex.scenes || []),
-          ...(data.searchIndex?.scenes || []),
-        ]),
-      ],
-    };
-
-    const metadata = {
+    return {
       isArchive: true,
       sessionNumber: archive.getFlag("chat-trimmer", "sessionNumber"),
       sessionName: archive.getFlag("chat-trimmer", "sessionName"),
@@ -337,57 +318,63 @@ export class ArchiveManager {
       originalMessageCount: newOriginalCount,
       compressedEntryCount: newCompressedCount,
       compressionRatio: newCompressionRatio,
-      searchIndex: newSearchIndex,
+      searchIndex: mergeSearchIndex(
+        archive.getFlag("chat-trimmer", "searchIndex"),
+        data.searchIndex,
+      ),
       statistics: newStats,
     };
+  }
 
-    // Handle external storage
-    if (storageType === "external") {
-      const filePath = archive.getFlag("chat-trimmer", "filePath");
-      if (!filePath) {
-        console.error("Archive Manager | External archive has no file path");
-        throw new Error("External archive has no file path.");
-      }
-
-      try {
-        // Extract filename from path
-        const filename = filePath.split("/").pop();
-
-        // Save updated data to file
-        const fileData = {
-          ...metadata,
-          name: archive.name,
-          entries: allEntries,
-        };
-
-        await this._saveToExternalFile(fileData, filename);
-        console.log(`Archive Manager | Updated external file: ${filePath}`);
-
-        // Update index entry using O(1) lookup
-        const indexEntry = this.getIndexEntry(archive.id);
-        if (indexEntry) {
-          Object.assign(indexEntry, metadata);
-          const index = game.settings.get("chat-trimmer", "archiveIndex") || [];
-          await game.settings.set("chat-trimmer", "archiveIndex", index);
-          this.invalidateIndexCache(); // Invalidate cache after modification
-        }
-
-        // Don't show notification here - let trimmer.js handle final notification
-        return new VirtualArchive({ ...indexEntry, entries: [] });
-      } catch (err) {
-        console.error(
-          "Archive Manager | Failed to update external archive:",
-          err,
-        );
-        ui.notifications.error("Failed to update archive file.");
-        throw err;
-      }
+  /**
+   * External storage: the new entries go to their own part file next to the archive file, listed
+   * in the index entry. The archive file itself is never re-uploaded.
+   */
+  async _appendExternalPart(archive, data, metadata) {
+    const filePath = archive.getFlag("chat-trimmer", "filePath");
+    if (!filePath) {
+      console.error("Archive Manager | External archive has no file path");
+      throw new Error("External archive has no file path.");
     }
 
-    // Handle journal storage
-    console.log(`Archive Manager | Updating journal archive`);
+    try {
+      const baseName = filePath
+        .split("/")
+        .pop()
+        .replace(/\.json$/, "");
+      const partPath = await this._saveToExternalFile(
+        { entries: data.entries },
+        `${baseName}-part-${foundry.utils.randomID()}.json`,
+      );
+      console.log(`Archive Manager | Saved archive part: ${partPath}`);
 
-    // Rebuild journal pages
+      const index = game.settings.get("chat-trimmer", "archiveIndex") || [];
+      const record = index.find((entry) => entry.id === archive.id);
+      if (!record) throw new Error("Archive index entry missing.");
+      Object.assign(record, metadata, {
+        parts: [...(record.parts || []), partPath],
+      });
+      await game.settings.set("chat-trimmer", "archiveIndex", index);
+      this.invalidateIndexCache();
+
+      // Don't show notification here - let trimmer.js handle final notification
+      return new VirtualArchive({ ...record, entries: [] });
+    } catch (err) {
+      console.error(
+        "Archive Manager | Failed to update external archive:",
+        err,
+      );
+      ui.notifications.error("Failed to update archive file.");
+      throw err;
+    }
+  }
+
+  /**
+   * Journal storage: the new entries get their own page (entries in the page's flags), the summary
+   * page and the archive totals are updated. Earlier pages and entries are left untouched.
+   */
+  async _appendJournalPage(archive, data, metadata) {
+    console.log(`Archive Manager | Updating journal archive`);
     const now = new Date();
     const dateStr = now.toLocaleDateString("en-US", {
       year: "numeric",
@@ -398,53 +385,41 @@ export class ArchiveManager {
       hour: "2-digit",
       minute: "2-digit",
     });
+    const format = CONST.JOURNAL_ENTRY_PAGE_FORMATS.HTML;
+    const pageCount = archive.pages?.size ?? 0;
+
+    await archive.createEmbeddedDocuments("JournalEntryPage", [
+      {
+        name: `Archive Entries (${pageCount})`,
+        type: "text",
+        text: { content: this.buildEntriesPage(data.entries), format },
+        flags: { "chat-trimmer": { entries: data.entries } },
+      },
+    ]);
 
     const summaryContent = this.buildSummaryPage(
       {
         ...data,
-        entries: allEntries,
-        originalMessageCount: newOriginalCount,
-        compressedEntryCount: newCompressedCount,
-        stats: newStats,
+        originalMessageCount: metadata.originalMessageCount,
+        compressedEntryCount: metadata.compressedEntryCount,
+        stats: metadata.statistics,
       },
-      newCompressionRatio,
+      metadata.compressionRatio,
       dateStr,
       timeStr,
     );
-    const entriesContent = this.buildEntriesPage(allEntries);
-
-    // Update existing journal
+    const summaryPage = archive.pages?.find?.(
+      (page) => page.name === "Summary",
+    );
     await archive.update({
-      pages: [
-        {
-          name: "Summary",
-          type: "text",
-          text: {
-            content: summaryContent,
-            format: CONST.JOURNAL_ENTRY_PAGE_FORMATS.HTML,
-          },
-        },
-        {
-          name: "Archive Entries",
-          type: "text",
-          text: {
-            content: entriesContent,
-            format: CONST.JOURNAL_ENTRY_PAGE_FORMATS.HTML,
-          },
-        },
-      ],
-      flags: {
-        "chat-trimmer": {
-          ...metadata,
-          entries: allEntries,
-          storageType: "journal",
-        },
-      },
+      ...(summaryPage
+        ? { pages: [{ _id: summaryPage.id, "text.content": summaryContent }] }
+        : {}),
+      flags: { "chat-trimmer": { ...metadata, storageType: "journal" } },
     });
 
     console.log(`Archive Manager | Journal archive updated successfully`);
     // Don't show notification here - let trimmer.js handle final notification
-
     return archive;
   }
 
@@ -486,14 +461,14 @@ export class ArchiveManager {
     if (type === "external") {
       const filePath = archive.getFlag("chat-trimmer", "filePath");
       if (!filePath) return [];
+      const paths = [
+        filePath,
+        ...(archive.getFlag("chat-trimmer", "parts") || []),
+      ];
 
       try {
-        // Must fetch the file
-        // Use cache busting?
-        const response = await fetch(filePath);
-        if (!response.ok) throw new Error("File not found");
-        const json = await response.json();
-        return json.entries || [];
+        const files = await Promise.all(paths.map(fetchArchiveFile));
+        return inTimeOrder(files.map((json) => json.entries || []));
       } catch (e) {
         console.error("Archive Manager | Error fetching external archive:", e);
         ui.notifications.error(`Could not load archive file: ${filePath}`);
@@ -502,7 +477,13 @@ export class ArchiveManager {
       }
     }
 
-    return archive.getFlag("chat-trimmer", "entries") || [];
+    const pageEntries = (archive.pages?.contents ?? []).map(
+      (page) => page.getFlag?.("chat-trimmer", "entries") || [],
+    );
+    return inTimeOrder([
+      archive.getFlag("chat-trimmer", "entries") || [],
+      ...pageEntries,
+    ]);
   }
 
   /**
@@ -1472,6 +1453,31 @@ export class ArchiveManager {
 
     return text;
   }
+}
+
+async function fetchArchiveFile(path) {
+  const response = await fetch(path);
+  if (!response.ok) throw new Error(`File not found: ${path}`);
+  return response.json();
+}
+
+/** Entries from the original save and each appended part, chronological. */
+function inTimeOrder(groups) {
+  const nonEmpty = groups.filter((group) => group.length > 0);
+  if (nonEmpty.length <= 1) return nonEmpty[0] || [];
+  return nonEmpty.flat().sort((a, b) => a.timestamp - b.timestamp);
+}
+
+/** Search keywords, actors and scenes are kept once each: every trim used to re-add them. */
+export function mergeSearchIndex(existing = {}, added = {}) {
+  const union = (key) => [
+    ...new Set([...(existing?.[key] || []), ...(added?.[key] || [])]),
+  ];
+  return {
+    keywords: union("keywords"),
+    actors: union("actors"),
+    scenes: union("scenes"),
+  };
 }
 
 /**
