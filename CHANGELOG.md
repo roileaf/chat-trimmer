@@ -2,6 +2,14 @@
 
 All notable changes to the Chat Trimmer & Summarizer module will be documented in this file.
 
+## [2.3.4] - 2026-12-14
+
+### Performance
+
+- **Trimming no longer gets slower as the session goes on.** Each trim adds its own page (or file, with external storage) to the archive instead of rewriting the whole archive, and search keywords are kept once. Older archives still open as before.
+- **Only the active GM trims**, so with two GMs online messages are archived once.
+- **The archive viewer** no longer re-fetches and rebuilds every entry on each click.
+
 ## [2.3.3] - 2026-12-02
 
 ### Fixed
